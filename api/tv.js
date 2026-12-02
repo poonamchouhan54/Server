@@ -11,21 +11,17 @@ export default async function handler(req, res) {
     const url1 = "https://mainplaylist.poonamchouhan076.workers.dev/";
     const url3 = "https://raw.githubusercontent.com/Prtstream820894/Api/refs/heads/main/jtv_my.txt";
     const url4 = "https://upcominge-dawn-7c6bve.poonamchouhan076.workers.dev/";
-
-const url5 = "https://sony-live-new2026.poonamchouhan076.workers.dev/";
-const url6 = "https://billowing-fancode-1fec.poonamchouhan076.workers.dev/";
-
-
+    const url5 = "https://sony-live-new2026.poonamchouhan076.workers.dev/";
+    const url6 = "https://billowing-fancode-1fec.poonamchouhan076.workers.dev/";
     const url7 = "https://primcricl-mud-e2d1.poonamchouhan076.workers.dev/";
     const url8 = "https://sport-events.poonamchouhan076.workers.dev/";
-const url9 = "https://server-iota-nine-71.vercel.app/api/event";
+    const url9 = "https://server-iota-nine-71.vercel.app/api/event";
     const url10 = "https://2nd.sm-monirul.top/@sm_iptv_bd/exp.php?tapmad=getPlaylist&sm=.m3u";
+    const url11 = "https://prtstream.vercel.app/api/webhigh";
+    const url12 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/heads/main/combined_events.m3u";
+    const url13 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/heads/main/live.m3u";
 
-const url11 = "https://prtstream.vercel.app/api/webhigh";
-const url12 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/heads/main/combined_events.m3u";
-const url13 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/heads/main/live.m3u";
-
-    const fetchWithTimeout = async (url, ms = 5000) => {
+    const fetchWithTimeout = async (url, ms = 10000) => {
       if (!url) return "";
 
       const controller = new AbortController();
@@ -33,10 +29,10 @@ const url13 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/hea
 
       try {
         const isUrl3 = url === url3;
-
+        const separator = url.includes("?") ? "&" : "?";
         const cacheBuster = isUrl3
-          ? `?nocache=${Date.now()}&r=${Math.random()}`
-          : `?t=${Date.now()}`;
+          ? `${separator}nocache=${Date.now()}&r=${Math.random()}`
+          : `${separator}t=${Date.now()}`;
 
         const response = await fetch(url + cacheBuster, {
           signal: controller.signal,
@@ -45,13 +41,12 @@ const url13 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/hea
             Pragma: "no-cache",
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
           },
-          ...(isUrl3 && {
-            cf: {
-              cacheTtl: 0,
-              cacheEverything: false,
-            },
-          }),
         });
+
+        if (!response.ok) {
+          console.error(`HTTP ${response.status} for ${url}`);
+          return "";
+        }
 
         return await response.text();
       } catch (err) {
@@ -63,33 +58,31 @@ const url13 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/hea
     };
 
     const responses = await Promise.all([
-      fetchWithTimeout(url1, 60000),
-      fetchWithTimeout(url3, 100000),
-      fetchWithTimeout(url4, 60000),
-      fetchWithTimeout(url5, 60000),
-      fetchWithTimeout(url6, 60000),
-fetchWithTimeout(url7, 30000),
-fetchWithTimeout(url8, 30000),
-      fetchWithTimeout(url9, 30000),
-fetchWithTimeout(url10, 30000),
-fetchWithTimeout(url11, 60000),
-fetchWithTimeout(url12, 60000);
-fetchWithTimeout(url13, 60000);
-
+      fetchWithTimeout(url1, 15000),
+      fetchWithTimeout(url3, 15000),
+      fetchWithTimeout(url4, 10000),
+      fetchWithTimeout(url5, 10000),
+      fetchWithTimeout(url6, 10000),
+      fetchWithTimeout(url7, 10000),
+      fetchWithTimeout(url8, 10000),
+      fetchWithTimeout(url9, 10000),
+      fetchWithTimeout(url10, 10000),
+      fetchWithTimeout(url11, 10000),
+      fetchWithTimeout(url12, 10000),
+      fetchWithTimeout(url13, 10000),
     ]);
 
     if (!responses[0]) {
-      return res.status(500).send("Main playlist failed");
+      return res.status(502).send("Main playlist failed");
     }
 
     let finalPlaylist = responses[0].trim();
 
     for (let i = 1; i < responses.length; i++) {
       const rawData = responses[i];
-
       if (rawData) {
         const cleaned = rawData
-          .replace("#EXTM3U", "")
+          .replace(/^#EXTM3U\s*/i, "")
           .replace(/\r/g, "")
           .trim();
 
@@ -99,7 +92,7 @@ fetchWithTimeout(url13, 60000);
       }
     }
 
-    res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+    res.setHeader("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8");
     res.setHeader(
       "Cache-Control",
       "no-store, no-cache, must-revalidate, proxy-revalidate"
@@ -108,9 +101,9 @@ fetchWithTimeout(url13, 60000);
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
 
-    res.status(200).send(finalPlaylist.trim());
+    return res.status(200).send(finalPlaylist.trim());
   } catch (error) {
-    console.error(error);
-    res.status(500).send("Server Error");
+    console.error("Handler error:", error);
+    return res.status(500).send("Server Error");
   }
 }
