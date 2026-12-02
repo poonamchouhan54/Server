@@ -19,10 +19,11 @@ const url6 = "https://billowing-fancode-1fec.poonamchouhan076.workers.dev/";
     const url7 = "https://primcricl-mud-e2d1.poonamchouhan076.workers.dev/";
     const url8 = "https://sport-events.poonamchouhan076.workers.dev/";
 const url9 = "https://server-iota-nine-71.vercel.app/api/event";
-    const url10 = "http://2nd.sm-monirul.top/@sm_iptv_bd/exp.php?tapmad=getPlaylist&sm=.m3u";
+    const url10 = "https://2nd.sm-monirul.top/@sm_iptv_bd/exp.php?tapmad=getPlaylist&sm=.m3u";
 
 const url11 = "https://prtstream.vercel.app/api/webhigh";
 const url12 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/heads/main/combined_events.m3u";
+const url13 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/heads/main/live.m3u";
 
     const fetchWithTimeout = async (url, ms = 5000) => {
       if (!url) return "";
@@ -72,7 +73,9 @@ fetchWithTimeout(url8, 30000),
       fetchWithTimeout(url9, 30000),
 fetchWithTimeout(url10, 30000),
 fetchWithTimeout(url11, 60000),
-fetchWithTimeout(url12, 60000),
+fetchWithTimeout(url12, 60000);
+fetchWithTimeout(url13, 60000);
+
     ]);
 
     if (!responses[0]) {
