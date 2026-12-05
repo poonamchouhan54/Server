@@ -14,9 +14,9 @@ export default async function handler(req, res) {
     const url5 = "https://sony-live-new2026.poonamchouhan076.workers.dev/";
     const url6 = "https://billowing-fancode-1fec.poonamchouhan076.workers.dev/";
     const url7 = "https://primcricl-mud-e2d1.poonamchouhan076.workers.dev/";
-    const url8 = "https://sport-events.poonamchouhan076.workers.dev/";
+    const url8 = "https://tapmad-feather-790e.prtstream.workers.dev/";
     const url9 = "https://server-iota-nine-71.vercel.app/api/event";
-    const url10 = "https://tapmad-feather-790e.prtstream.workers.dev/";
+    const url10 = "https://sport-events.poonamchouhan076.workers.dev/";
     const url11 = "https://prtstream.vercel.app/api/webhigh";
     const url12 = "https://sports-0693live.prtstream.workers.dev/";
     const url13 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/heads/main/live.m3u";
