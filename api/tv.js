@@ -18,9 +18,9 @@ export default async function handler(req, res) {
     const url9 = "https://server-iota-nine-71.vercel.app/api/event";
     const url10 = "https://tapmad-feather-790e.prtstream.workers.dev/";
     const url11 = "https://prtstream.vercel.app/api/webhigh";
-    const url12 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/heads/main/combined_events.m3u";
+    const url12 = "https://sports-0693live.prtstream.workers.dev/";
     const url13 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/heads/main/live.m3u";
-    const url14 = "https://sports-0693live.prtstream.workers.dev/";
+    const url14 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/heads/main/combined_events.m3u";
 
     const fetchWithTimeout = async (url, ms = 10000) => {
       if (!url) return "";
