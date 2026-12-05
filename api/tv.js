@@ -20,6 +20,7 @@ export default async function handler(req, res) {
     const url11 = "https://prtstream.vercel.app/api/webhigh";
     const url12 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/heads/main/combined_events.m3u";
     const url13 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/heads/main/live.m3u";
+    const url14 = "https://sports-0693live.prtstream.workers.dev/";
 
     const fetchWithTimeout = async (url, ms = 10000) => {
       if (!url) return "";
@@ -70,6 +71,7 @@ export default async function handler(req, res) {
       fetchWithTimeout(url11, 10000),
       fetchWithTimeout(url12, 10000),
       fetchWithTimeout(url13, 10000),
+      fetchWithTimeout(url14, 10000),
     ]);
 
     if (!responses[0]) {
