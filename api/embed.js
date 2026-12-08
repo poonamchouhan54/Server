@@ -10,17 +10,23 @@ function getRandomUserAgent() {
     return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
 }
 
+async function fetchWithTimeout(url, options = {}, ms = 5000) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), ms);
+    try {
+        return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
+
 async function getLiveDomain(testUrls) {
     for (let url of testUrls) {
         try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 4000);
-            const res = await fetch(url, { 
+            const res = await fetchWithTimeout(url, {
                 method: 'HEAD',
-                headers: { "User-Agent": getRandomUserAgent() },
-                signal: controller.signal
-            });
-            clearTimeout(timeoutId);
+                headers: { "User-Agent": getRandomUserAgent() }
+            }, 4000);
             if (res.ok) return new URL(res.url).origin + "/";
         } catch (e) {}
     }
@@ -31,17 +37,17 @@ module.exports = async (req, res) => {
     try {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-        
+
         if (req.method === 'OPTIONS') {
             return res.status(200).end();
         }
-        
+
         let hostHeader = (req.headers && req.headers.host) ? req.headers.host : 'localhost';
         const host = `https://${hostHeader}`;
-        
+
         let play = req.query && req.query.play ? req.query.play : null;
         let searchQuery = req.query && req.query.q ? req.query.q.trim().toLowerCase() : '';
-        
+
         if (!play) {
             let urlPath = req.url || '';
             const matchId = urlPath.match(/\/([a-zA-Z0-9]+)\.m3u8/);
@@ -49,21 +55,18 @@ module.exports = async (req, res) => {
                 play = matchId[1];
             }
         }
-        
+
         // --- PLAY MODE ---
         if (play) {
             play = play.split('|')[0].split('?')[0].replace('.m3u8', '').replace('.html', '').replace(/^\/+/, '').trim();
-            
+
             const officialSite = "https://prmovies.style/";
             const streamBase = await getLiveDomain(["https://speedostream1.com/", "https://speedostream.com/"]);
             const embedUrl = `${streamBase.replace(/\/$/, "")}/embed-${play}.html`;
             const cleanOrigin = officialSite.replace(/\/$/, "");
 
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 8000);
-
-            const streamRes = await fetch(embedUrl, {
-                headers: { 
+            const streamRes = await fetchWithTimeout(embedUrl, {
+                headers: {
                     "Host": new URL(streamBase).host,
                     "Connection": "keep-alive",
                     "Cache-Control": "max-age=0",
@@ -75,17 +78,15 @@ module.exports = async (req, res) => {
                     "Sec-Fetch-Mode": "navigate",
                     "Sec-Fetch-Site": "cross-site",
                     "Accept-Language": "en-US,en;q=0.9"
-                },
-                signal: controller.signal
-            });
-            clearTimeout(timeoutId);
+                }
+            }, 8000);
 
             if (!streamRes.ok) {
                 return res.status(403).send(`Blocked or Forbidden! Server status: ${streamRes.status} | URL: ${embedUrl}`);
             }
 
             const source = await streamRes.text();
-            
+
             const m3u8Match = source.match(/file:\s*"([^"]+\.m3u8[^"]*)"/i);
 
             if (m3u8Match && m3u8Match[1]) {
@@ -103,26 +104,25 @@ module.exports = async (req, res) => {
             targetUrl = `${targetBaseUrl}?s=${encodeURIComponent(searchQuery)}`;
         }
 
-        const htmlRes = await fetch(targetUrl, {
-            headers: { "User-Agent": getRandomUserAgent() }
-        });
+        const [htmlRes, streamBaseLive] = await Promise.all([
+            fetchWithTimeout(targetUrl, {
+                headers: { "User-Agent": getRandomUserAgent() }
+            }, 6000),
+            getLiveDomain(["https://speedostream1.com/", "https://speedostream.com/"])
+        ]);
 
         if (!htmlRes.ok) {
             throw new Error(`Target worker returned status ${htmlRes.status}`);
         }
 
         const htmlContent = await htmlRes.text();
-        const streamBaseLive = await getLiveDomain(["https://speedostream1.com/", "https://speedostream.com/"]);
         const cleanStreamBase = streamBaseLive.replace(/\/$/, "");
-        
-        let playlist = "#EXTM3U\n";
 
+        const candidates = [];
         const mlItems = htmlContent.split('class="ml-item"');
 
-        for (let index = 0; index < mlItems.length; index++) {
-            if (index === 0) continue;
+        for (let index = 1; index < mlItems.length; index++) {
             const item = mlItems[index];
-
             const hrefMatch = item.match(/<a\s+href="([^"]+)"/);
             const imgMatch = item.match(/data-original="([^"]+)"/);
             const titleMatch = item.match(/<h2>([\s\S]*?)<\/h2>/);
@@ -135,29 +135,39 @@ module.exports = async (req, res) => {
                     continue;
                 }
 
-                try {
-                    const detailRes = await fetch(movieHref, {
-                        headers: { "User-Agent": getRandomUserAgent() }
-                    });
-                    if (detailRes.ok) {
-                        const detailHtml = await detailRes.text();
-                        const iframeMatch = detailHtml.match(/<iframe[^>]+src="([^"]+)"/i);
-                        if (iframeMatch && iframeMatch[1]) {
-                            const idMatch = iframeMatch[1].match(/embed-([a-zA-Z0-9]+)\.html/i);
-                            if (idMatch && idMatch[1]) {
-                                const embedId = idMatch[1];
-                                
-                                // YAHAN BADLAAV KIYA HAI: .m3u8 ki jagah seedha embed link bna diya hai
-                                const playLink = `${cleanStreamBase}/embed-${embedId}.html`;
-                                
-                                const logo = imgMatch ? imgMatch[1] : '';
-                                playlist += `#EXTINF:-1 tvg-logo="${logo}" group-title="✨New Movies",${title}\n${playLink}\n`;
-                            }
-                        }
-                    }
-                } catch (err) {}
+                candidates.push({
+                    title,
+                    movieHref,
+                    logo: imgMatch ? imgMatch[1] : ''
+                });
             }
         }
+
+        const entries = await Promise.all(
+            candidates.map(async ({ title, movieHref, logo }) => {
+                try {
+                    const detailRes = await fetchWithTimeout(movieHref, {
+                        headers: { "User-Agent": getRandomUserAgent() }
+                    }, 4500);
+                    if (!detailRes.ok) return '';
+
+                    const detailHtml = await detailRes.text();
+                    const iframeMatch = detailHtml.match(/<iframe[^>]+src="([^"]+)"/i);
+                    if (!iframeMatch || !iframeMatch[1]) return '';
+
+                    const idMatch = iframeMatch[1].match(/embed-([a-zA-Z0-9]+)\.html/i);
+                    if (!idMatch || !idMatch[1]) return '';
+
+                    const embedId = idMatch[1];
+                    const playLink = `${cleanStreamBase}/embed-${embedId}.html`;
+                    return `#EXTINF:-1 tvg-logo="${logo}" group-title="✨New Movies",${title}\n${playLink}\n`;
+                } catch (err) {
+                    return '';
+                }
+            })
+        );
+
+        const playlist = "#EXTM3U\n" + entries.join('');
 
         res.setHeader('Content-Type', 'text/plain; charset=utf-8');
         return res.status(200).send(playlist);
