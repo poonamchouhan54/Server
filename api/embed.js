@@ -48,23 +48,26 @@ function decodeHtmlEntities(str = '') {
         .trim();
 }
 
+function isSpeedoEmbedUrl(url = '') {
+    return /^https?:\/\/(?:[a-z0-9-]+\.)*speedostream[a-z0-9-]*\.[a-z]+\/embed-[a-zA-Z0-9]+\.html/i.test(url.trim());
+}
+
 function extractEmbedUrl(detailHtml) {
-    // 1. Pehle #content-embed / .movieplay ke andar ka iframe nikalna
+    // 1. Pehle #content-embed / .movieplay ke andar ka Speedo iframe nikalna
     const playerBlockMatch = detailHtml.match(/id=["']content-embed["'][\s\S]*?class=["'][^"']*movieplay[^"']*["'][\s\S]*?<iframe[^>]+(?:src|SRC)=["']([^"']+)["']/i);
     if (playerBlockMatch && playerBlockMatch[1]) {
-        return decodeHtmlEntities(playerBlockMatch[1]);
+        const src = decodeHtmlEntities(playerBlockMatch[1]);
+        if (isSpeedoEmbedUrl(src)) return src;
     }
 
-    // 2. Fallback: saare iframes mein se non-youtube / player embed src uthana
+    // 2. Fallback: saare iframes mein se sirf Speedo embed URL uthana
     const iframeRegex = /<iframe[^>]+(?:src|SRC)=["']([^"']+)["']/gi;
     let match;
     while ((match = iframeRegex.exec(detailHtml)) !== null) {
         const src = decodeHtmlEntities(match[1]);
-        if (!src) continue;
-        if (/youtube\.com|youtu\.be|facebook\.com|google\.com\/recaptcha|sharethis|adangle|seenproof/i.test(src)) {
-            continue;
+        if (isSpeedoEmbedUrl(src)) {
+            return src;
         }
-        return src;
     }
 
     return '';
