@@ -104,22 +104,42 @@ module.exports = async (req, res) => {
             targetUrl = `${targetBaseUrl}?s=${encodeURIComponent(searchQuery)}`;
         }
 
-        const [htmlRes, streamBaseLive] = await Promise.all([
+        let [htmlRes, streamBaseLive] = await Promise.all([
             fetchWithTimeout(targetUrl, {
                 headers: { "User-Agent": getRandomUserAgent() }
             }, 6000),
             getLiveDomain(["https://speedostream1.com/", "https://speedostream.com/"])
         ]);
 
-        if (!htmlRes.ok) {
+        let htmlContent = '';
+        if (htmlRes.ok) {
+            htmlContent = await htmlRes.text();
+        } else if (searchQuery && htmlRes.status === 403) {
+            const fallbackRes = await fetchWithTimeout(targetBaseUrl, {
+                headers: { "User-Agent": getRandomUserAgent() }
+            }, 6000);
+            if (!fallbackRes.ok) {
+                throw new Error(`Target worker returned status ${fallbackRes.status}`);
+            }
+            htmlContent = await fallbackRes.text();
+        } else {
             throw new Error(`Target worker returned status ${htmlRes.status}`);
         }
 
-        const htmlContent = await htmlRes.text();
+        let mlItems = htmlContent.split('class="ml-item"');
+        if (searchQuery && mlItems.length <= 1) {
+            const fallbackRes = await fetchWithTimeout(targetBaseUrl, {
+                headers: { "User-Agent": getRandomUserAgent() }
+            }, 6000);
+            if (fallbackRes.ok) {
+                htmlContent = await fallbackRes.text();
+                mlItems = htmlContent.split('class="ml-item"');
+            }
+        }
+
         const cleanStreamBase = streamBaseLive.replace(/\/$/, "");
 
         const candidates = [];
-        const mlItems = htmlContent.split('class="ml-item"');
 
         for (let index = 1; index < mlItems.length; index++) {
             const item = mlItems[index];
