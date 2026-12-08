@@ -6,7 +6,7 @@ const USER_AGENTS = [
     "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0"
 ];
 
-const SITE_ORIGIN = "https://hindilinks4u.coupons";
+const SITE_ORIGIN = "https://prmovies.style";
 
 function getRandomUserAgent() {
     return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
@@ -208,7 +208,7 @@ module.exports = async (req, res) => {
                 if (!embedUrl) return '';
 
                 const imgUrl = extractPosterFromPost(post, detailHtml);
-                return `#EXTINF:-1 tvg-logo="${imgUrl}" group-title="✨HindiLinks4U",${title}\n${embedUrl}\n`;
+                return `#EXTINF:-1 tvg-logo="${imgUrl}" group-title="✨Mymovies",${title}\n${embedUrl}\n`;
             })
         );
 
