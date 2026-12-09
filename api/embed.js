@@ -51,28 +51,32 @@ function decodeHtmlEntities(str = '') {
 }
 
 function isCaptchaOrChallenge(text = '') {
-    return /cf-browser-verification|challenge-platform|just a moment\.\.\.|enable javascript and cookies|captcha|attention required! \| cloudflare|ray id:/i.test(text);
+    return /cf-browser-verification|challenge-platform|just a moment\.\.\.|enable javascript and cookies|attention required! \| cloudflare/i.test(text);
 }
 
 function isSpeedoEmbedUrl(url = '') {
-    return /^https?:\/\/(?:[a-z0-9-]+\.)*speedostream[a-z0-9-]*\.[a-z]+\/embed-[a-zA-Z0-9]+\.html/i.test(url.trim());
+    return /^https?:\/\/(?:[a-z0-9-]+\.)*speedostream[a-z0-9-]*\.[a-z]+\/[^\s"'<>]+/i.test(url.trim());
 }
 
 function extractEmbedUrl(detailHtml) {
     if (!detailHtml || isCaptchaOrChallenge(detailHtml)) return '';
 
-    const playerBlockMatch = detailHtml.match(/id=["']content-embed["'][\s\S]*?class=["'][^"']*movieplay[^"']*["'][\s\S]*?<iframe[^>]+(?:src|SRC)=["']([^"']+)["']/i);
-    if (playerBlockMatch && playerBlockMatch[1]) {
-        const src = decodeHtmlEntities(playerBlockMatch[1]);
-        if (isSpeedoEmbedUrl(src)) return src;
-    }
-
-    const iframeRegex = /<iframe[^>]+(?:src|SRC)=["']([^"']+)["']/gi;
+    // 1. Saare iframes check karo (src / data-src)
+    const iframeRegex = /<iframe[^>]+(?:src|SRC|data-src|DATA-SRC)=["']([^"']+)["']/gi;
     let match;
     while ((match = iframeRegex.exec(detailHtml)) !== null) {
         const src = decodeHtmlEntities(match[1]);
         if (isSpeedoEmbedUrl(src)) {
             return src;
+        }
+    }
+
+    // 2. Fallback: HTML / player attributes mein direct speedostream URL
+    const directSpeedoMatch = detailHtml.match(/https?:\/\/(?:[a-z0-9-]+\.)*speedostream[a-z0-9-]*\.[a-z]+\/[^\s"'<>)]+/i);
+    if (directSpeedoMatch && directSpeedoMatch[0]) {
+        const cleanUrl = decodeHtmlEntities(directSpeedoMatch[0].replace(/["'<>]+$/, ''));
+        if (isSpeedoEmbedUrl(cleanUrl)) {
+            return cleanUrl;
         }
     }
 
@@ -114,7 +118,7 @@ async function fetchPostsViaWorker(searchQuery) {
             "Accept": "application/json,text/plain,*/*",
             "Referer": `${SITE_ORIGIN}/`
         }
-    }, 7500);
+    }, 8000);
 
     const rawText = await res.text();
 
@@ -219,13 +223,11 @@ module.exports = async (req, res) => {
                             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                             "Referer": `${SITE_ORIGIN}/`
                         }
-                    }, 6500);
+                    }, 7000);
 
                     if (detailRes.ok) {
                         detailHtml = await detailRes.text();
-                        if (!isCaptchaOrChallenge(detailHtml)) {
-                            embedUrl = extractEmbedUrl(detailHtml);
-                        }
+                        embedUrl = extractEmbedUrl(detailHtml);
                     }
                 } catch (err) {
                     embedUrl = '';
