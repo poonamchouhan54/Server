@@ -1,34 +1,47 @@
 const JSON_URL = "https://lingering-surf-17b2.prtstream.workers.dev/";
 const PLAYLIST_URL = "https://mainplaylist.poonamchouhan076.workers.dev/";
-const BACKUP_PLAYLIST_URL =
+const SONY_PLAYLIST_URL =
   "https://raw.githubusercontent.com/sportlive18/Sonyliv-Playlist-Autoupdate/refs/heads/main/sony.m3u";
+const JIO_PLAYLIST_URL =
+  "https://raw.githubusercontent.com/Prtstream820894/Jio-tv-playlist/refs/heads/main/playlist.m3u";
 
 function parsePlaylistBlocks(playlistText) {
+  if (!playlistText) return [];
   const rawBlocks = playlistText.split(/(?=#EXTINF:)/g);
   return rawBlocks.filter((b) => b.trim().startsWith("#EXTINF:"));
 }
 
+async function fetchOptionalText(url, label) {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) {
+      console.warn(`${label} fetch failed: ${r.status}`);
+      return "";
+    }
+    return await r.text();
+  } catch (err) {
+    console.warn(`${label} fetch error:`, err.message);
+    return "";
+  }
+}
+
 export default async function handler(req, res) {
   try {
-    // 1. JSON aur dono playlists parallel fetch karo
-    const [jsonRes, primaryPlaylistRes, backupPlaylistRes] = await Promise.all([
+    // 1. JSON aur teeno playlists parallel fetch karo
+    const [jsonRes, primaryText, sonyText, jioText] = await Promise.all([
       fetch(JSON_URL).then((r) => {
         if (!r.ok) throw new Error("JSON fetch failed: " + r.status);
         return r.json();
       }),
-      fetch(PLAYLIST_URL).then((r) => {
-        if (!r.ok) throw new Error("Primary playlist fetch failed: " + r.status);
-        return r.text();
-      }),
-      fetch(BACKUP_PLAYLIST_URL).then((r) => {
-        if (!r.ok) throw new Error("Backup playlist fetch failed: " + r.status);
-        return r.text();
-      }),
+      fetchOptionalText(PLAYLIST_URL, "Primary playlist"),
+      fetchOptionalText(SONY_PLAYLIST_URL, "Sony playlist"),
+      fetchOptionalText(JIO_PLAYLIST_URL, "Jio playlist"),
     ]);
 
     const channelsData = jsonRes;
-    const primaryBlocks = parsePlaylistBlocks(primaryPlaylistRes);
-    const backupBlocks = parsePlaylistBlocks(backupPlaylistRes);
+    const primaryBlocks = parsePlaylistBlocks(primaryText);
+    const sonyBlocks = parsePlaylistBlocks(sonyText);
+    const jioBlocks = parsePlaylistBlocks(jioText);
 
     let finalLivePlaylist = "#EXTM3U\n";
 
@@ -112,11 +125,12 @@ export default async function handler(req, res) {
       });
     }
 
-    // 3. Pehle primary playlist, na mile toh backup playlist mein check karo
+    // 3. Order: Primary -> Sony -> Jio
     function findChannel(searchKey, excludeDigital = false) {
       return (
         findInBlocks(primaryBlocks, searchKey, excludeDigital) ||
-        findInBlocks(backupBlocks, searchKey, excludeDigital)
+        findInBlocks(sonyBlocks, searchKey, excludeDigital) ||
+        findInBlocks(jioBlocks, searchKey, excludeDigital)
       );
     }
 
@@ -128,10 +142,10 @@ export default async function handler(req, res) {
 
       const searchKey = info.channel_name.toLowerCase();
 
-      // Pehle bina Digital wala channel dhoondho (primary -> backup)
+      // Pehle bina Digital wala channel dhoondho (Primary -> Sony -> Jio)
       let matchedBlock = findChannel(searchKey, true);
 
-      // Bina Digital wala na mile, tabhi Digital wala dhoondho (primary -> backup)
+      // Bina Digital wala na mile, tabhi Digital wala dhoondho (Primary -> Sony -> Jio)
       if (!matchedBlock) {
         matchedBlock = findChannel(searchKey, false);
       }
