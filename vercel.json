@@ -1,6 +1,8 @@
 {
   "rewrites": [
     { "source": "/api/event", "destination": "/api/event.js" },
+    { "source": "/api/wwe", "destination": "/api/wwe.js" },
+    { "source": "/wwe", "destination": "/api/wwe.js" },
     { "source": "/api/code/:path*", "destination": "/api/code.js" },
     { "source": "/api/nc", "destination": "/api/nc" },
     { "source": "/nc", "destination": "/api/nc" },
