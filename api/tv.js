@@ -15,7 +15,7 @@ export default async function handler(req, res) {
     const url6 = "https://billowing-fancode-1fec.poonamchouhan076.workers.dev/";
     const url7 = "https://primcricl-mud-e2d1.poonamchouhan076.workers.dev/";
     const url8 = "https://tapmad-feather-790e.prtstream.workers.dev/";
-    const url9 = "https://server-iota-nine-71.vercel.app/api/event";
+    const url9 = "https://epg-events.prtstream.workers.dev/";
     const url10 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/heads/main/live.m3u";
     const url11 = "https://prtstream.vercel.app/api/webhigh";
     const url12 = "https://drive.usercontent.google.com/download?id=1Bm2NSwY1w4MuyQD15Ec04M1lrF1zwDMm&export=download&authuser=0";
