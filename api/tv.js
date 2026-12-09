@@ -66,7 +66,7 @@ export default async function handler(req, res) {
       fetchWithTimeout(url6, 10000),
       fetchWithTimeout(url7, 10000),
       fetchWithTimeout(url8, 10000),
-      fetchWithTimeout(url9, 10000),
+      fetchWithTimeout(url9, 30000),
       fetchWithTimeout(url10, 10000),
       fetchWithTimeout(url11, 10000),
       fetchWithTimeout(url12, 10000),
