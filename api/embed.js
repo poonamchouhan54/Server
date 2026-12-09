@@ -1,18 +1,19 @@
 const fetch = require('node-fetch');
 
 const USER_AGENTS = [
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2.1 Safari/605.1.15",
-    "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
 ];
 
 const SITE_ORIGIN = "https://prmovies.style";
+const WORKER_BASE = "https://bold-darkness-d959.poonamchouhan076.workers.dev";
 
 function getRandomUserAgent() {
     return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
 }
 
-async function fetchWithTimeout(url, options = {}, ms = 6000) {
+async function fetchWithTimeout(url, options = {}, ms = 7000) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), ms);
     try {
@@ -45,7 +46,12 @@ function decodeHtmlEntities(str = '') {
         .replace(/&amp;/g, '&')
         .replace(/&lt;/g, '<')
         .replace(/&gt;/g, '>')
+        .replace(/<[^>]+>/g, '')
         .trim();
+}
+
+function isCaptchaOrChallenge(text = '') {
+    return /cf-browser-verification|challenge-platform|just a moment\.\.\.|enable javascript and cookies|captcha|attention required! \| cloudflare|ray id:/i.test(text);
 }
 
 function isSpeedoEmbedUrl(url = '') {
@@ -53,14 +59,14 @@ function isSpeedoEmbedUrl(url = '') {
 }
 
 function extractEmbedUrl(detailHtml) {
-    // 1. Pehle #content-embed / .movieplay ke andar ka Speedo iframe nikalna
+    if (!detailHtml || isCaptchaOrChallenge(detailHtml)) return '';
+
     const playerBlockMatch = detailHtml.match(/id=["']content-embed["'][\s\S]*?class=["'][^"']*movieplay[^"']*["'][\s\S]*?<iframe[^>]+(?:src|SRC)=["']([^"']+)["']/i);
     if (playerBlockMatch && playerBlockMatch[1]) {
         const src = decodeHtmlEntities(playerBlockMatch[1]);
         if (isSpeedoEmbedUrl(src)) return src;
     }
 
-    // 2. Fallback: saare iframes mein se sirf Speedo embed URL uthana
     const iframeRegex = /<iframe[^>]+(?:src|SRC)=["']([^"']+)["']/gi;
     let match;
     while ((match = iframeRegex.exec(detailHtml)) !== null) {
@@ -74,7 +80,6 @@ function extractEmbedUrl(detailHtml) {
 }
 
 function extractPosterFromPost(post, detailHtml = '') {
-    // Agar post object mein poster field ho ya content mein <img> ho
     const contentImg = (post.content && post.content.rendered)
         ? post.content.rendered.match(/<img[^>]+src=["']([^"']+)["']/i)
         : null;
@@ -82,8 +87,7 @@ function extractPosterFromPost(post, detailHtml = '') {
         return decodeHtmlEntities(contentImg[1]);
     }
 
-    // Detail HTML se og:image ya mvic-thumb poster
-    if (detailHtml) {
+    if (detailHtml && !isCaptchaOrChallenge(detailHtml)) {
         const ogImg = detailHtml.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
         if (ogImg && ogImg[1]) return decodeHtmlEntities(ogImg[1]);
 
@@ -92,6 +96,48 @@ function extractPosterFromPost(post, detailHtml = '') {
     }
 
     return '';
+}
+
+function buildWorkerSiteUrl(targetUrl) {
+    return `${WORKER_BASE}/?site=${encodeURIComponent(targetUrl)}`;
+}
+
+async function fetchPostsViaWorker(searchQuery) {
+    const wpApiUrl = searchQuery
+        ? `${SITE_ORIGIN}/wp-json/wp/v2/posts?search=${encodeURIComponent(searchQuery)}&per_page=20`
+        : `${SITE_ORIGIN}/wp-json/wp/v2/posts?per_page=20`;
+
+    const workerUrl = buildWorkerSiteUrl(wpApiUrl);
+    const res = await fetchWithTimeout(workerUrl, {
+        headers: {
+            "User-Agent": getRandomUserAgent(),
+            "Accept": "application/json,text/plain,*/*",
+            "Referer": `${SITE_ORIGIN}/`
+        }
+    }, 7500);
+
+    const rawText = await res.text();
+
+    if (isCaptchaOrChallenge(rawText)) {
+        throw new Error("Captcha / bot challenge detected on target site");
+    }
+
+    if (!res.ok) {
+        throw new Error(`Worker returned status ${res.status}`);
+    }
+
+    let posts;
+    try {
+        posts = JSON.parse(rawText);
+    } catch (e) {
+        throw new Error("Invalid JSON response (possible captcha or block page)");
+    }
+
+    if (!Array.isArray(posts)) {
+        throw new Error("Unexpected JSON structure");
+    }
+
+    return posts;
 }
 
 module.exports = async (req, res) => {
@@ -103,12 +149,12 @@ module.exports = async (req, res) => {
             return res.status(200).end();
         }
 
-        let play = req.query && req.query.play ? req.query.play : null;
-        let searchQuery = req.query && req.query.q ? req.query.q.trim() : '';
+        const parsedUrl = new URL(req.url || '/', `https://${(req.headers && req.headers.host) || 'localhost'}`);
+        let play = (req.query && req.query.play) || parsedUrl.searchParams.get('play') || null;
+        let searchQuery = ((req.query && req.query.q) || parsedUrl.searchParams.get('q') || '').trim();
 
         if (!play) {
-            let urlPath = req.url || '';
-            const matchId = urlPath.match(/\/([a-zA-Z0-9]+)\.m3u8/);
+            const matchId = parsedUrl.pathname.match(/\/([a-zA-Z0-9]+)\.m3u8/);
             if (matchId && matchId[1]) {
                 play = matchId[1];
             }
@@ -154,33 +200,7 @@ module.exports = async (req, res) => {
         }
 
         // --- LIST / SEARCH MODE ---
-        const apiUrl = searchQuery
-            ? `${SITE_ORIGIN}/wp-json/wp/v2/posts?search=${encodeURIComponent(searchQuery)}&per_page=20`
-            : `${SITE_ORIGIN}/wp-json/wp/v2/posts?per_page=20`;
-
-        const apiRes = await fetchWithTimeout(apiUrl, {
-            headers: {
-                "User-Agent": getRandomUserAgent(),
-                "Accept": "application/json,text/plain,*/*",
-                "Referer": `${SITE_ORIGIN}/`
-            }
-        }, 7000);
-
-        if (!apiRes.ok) {
-            throw new Error(`WP JSON API returned status ${apiRes.status}`);
-        }
-
-        const rawText = await apiRes.text();
-        let posts;
-        try {
-            posts = JSON.parse(rawText);
-        } catch (e) {
-            throw new Error("API did not return valid JSON (possibly Cloudflare challenge)");
-        }
-
-        if (!Array.isArray(posts)) {
-            throw new Error("Unexpected JSON response format");
-        }
+        const posts = await fetchPostsViaWorker(searchQuery);
 
         const entries = await Promise.all(
             posts.map(async (post) => {
@@ -192,17 +212,20 @@ module.exports = async (req, res) => {
                 let embedUrl = '';
 
                 try {
-                    const detailRes = await fetchWithTimeout(movieHref, {
+                    const detailUrl = buildWorkerSiteUrl(movieHref);
+                    const detailRes = await fetchWithTimeout(detailUrl, {
                         headers: {
                             "User-Agent": getRandomUserAgent(),
                             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                             "Referer": `${SITE_ORIGIN}/`
                         }
-                    }, 6000);
+                    }, 6500);
 
                     if (detailRes.ok) {
                         detailHtml = await detailRes.text();
-                        embedUrl = extractEmbedUrl(detailHtml);
+                        if (!isCaptchaOrChallenge(detailHtml)) {
+                            embedUrl = extractEmbedUrl(detailHtml);
+                        }
                     }
                 } catch (err) {
                     embedUrl = '';
