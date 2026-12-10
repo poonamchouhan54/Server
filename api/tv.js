@@ -17,10 +17,11 @@ export default async function handler(req, res) {
     const url8 = "https://tapmad-feather-790e.prtstream.workers.dev/";
     const url9 = "https://epg-events.prtstream.workers.dev/";
     const url10 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/heads/main/live.m3u";
-    const url11 = "https://prtstream.vercel.app/api/webhigh";
-    const url12 = "https://drive.usercontent.google.com/download?id=1Bm2NSwY1w4MuyQD15Ec04M1lrF1zwDMm&export=download&authuser=0";
-    const url13 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/heads/main/combined_events_clean.m3u";
-    const url14 = "https://sports-0693live.prtstream.workers.dev/";
+    const url11 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/main/output/live_streams.m3u";
+    const url12 = "https://prtstream.vercel.app/api/webhigh";
+    const url13 = "https://drive.usercontent.google.com/download?id=1Bm2NSwY1w4MuyQD15Ec04M1lrF1zwDMm&export=download&authuser=0";
+    const url14 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/heads/main/combined_events_clean.m3u";
+    const url15 = "https://sports-0693live.prtstream.workers.dev/";
 
     const fetchWithTimeout = async (url, ms = 10000) => {
       if (!url) return "";
@@ -72,6 +73,7 @@ export default async function handler(req, res) {
       fetchWithTimeout(url12, 10000),
       fetchWithTimeout(url13, 10000),
       fetchWithTimeout(url14, 10000),
+      fetchWithTimeout(url15, 10000),
     ]);
 
     if (!responses[0]) {
