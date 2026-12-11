@@ -22,6 +22,7 @@ export default async function handler(req, res) {
     const url13 = "https://drive.usercontent.google.com/download?id=1Bm2NSwY1w4MuyQD15Ec04M1lrF1zwDMm&export=download&authuser=0";
     const url14 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/heads/main/combined_events_clean.m3u";
     const url15 = "https://sports-0693live.prtstream.workers.dev/";
+    const url16 = "https://plutot-tv.prtstream.workers.dev/";
 
     const fetchWithTimeout = async (url, ms = 10000) => {
       if (!url) return "";
@@ -74,6 +75,7 @@ export default async function handler(req, res) {
       fetchWithTimeout(url13, 10000),
       fetchWithTimeout(url14, 10000),
       fetchWithTimeout(url15, 10000),
+      fetchWithTimeout(url16, 10000),
     ]);
 
     if (!responses[0]) {
