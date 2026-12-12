@@ -6,7 +6,7 @@ const USER_AGENTS = [
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
 ];
 
-const SITE_ORIGIN = "https://prmovies.style";
+const SITE_ORIGIN = "https://prmovies.press";
 const WORKER_BASE = "https://bold-darkness-d959.poonamchouhan076.workers.dev";
 
 function getRandomUserAgent() {
@@ -61,7 +61,6 @@ function isSpeedoEmbedUrl(url = '') {
 function extractEmbedUrl(detailHtml) {
     if (!detailHtml || isCaptchaOrChallenge(detailHtml)) return '';
 
-    // 1. Saare iframes check karo (src / data-src)
     const iframeRegex = /<iframe[^>]+(?:src|SRC|data-src|DATA-SRC)=["']([^"']+)["']/gi;
     let match;
     while ((match = iframeRegex.exec(detailHtml)) !== null) {
@@ -71,7 +70,6 @@ function extractEmbedUrl(detailHtml) {
         }
     }
 
-    // 2. Fallback: HTML / player attributes mein direct speedostream URL
     const directSpeedoMatch = detailHtml.match(/https?:\/\/(?:[a-z0-9-]+\.)*speedostream[a-z0-9-]*\.[a-z]+\/[^\s"'<>)]+/i);
     if (directSpeedoMatch && directSpeedoMatch[0]) {
         const cleanUrl = decodeHtmlEntities(directSpeedoMatch[0].replace(/["'<>]+$/, ''));
@@ -106,42 +104,82 @@ function buildWorkerSiteUrl(targetUrl) {
     return `${WORKER_BASE}/?site=${encodeURIComponent(targetUrl)}`;
 }
 
-async function fetchPostsViaWorker(searchQuery) {
-    const wpApiUrl = searchQuery
-        ? `${SITE_ORIGIN}/wp-json/wp/v2/posts?search=${encodeURIComponent(searchQuery)}&per_page=20`
-        : `${SITE_ORIGIN}/wp-json/wp/v2/posts?per_page=20`;
+async function fetchJsonWithFallback(apiUrl) {
+    // 1. Pehle direct fetch try karo
+    try {
+        const directRes = await fetchWithTimeout(apiUrl, {
+            headers: {
+                "User-Agent": getRandomUserAgent(),
+                "Accept": "application/json,text/plain,*/*",
+                "Referer": `${SITE_ORIGIN}/`
+            }
+        }, 6500);
 
-    const workerUrl = buildWorkerSiteUrl(wpApiUrl);
-    const res = await fetchWithTimeout(workerUrl, {
+        const directText = await directRes.text();
+        if (directRes.ok && !isCaptchaOrChallenge(directText)) {
+            const parsed = JSON.parse(directText);
+            if (Array.isArray(parsed)) return parsed;
+        }
+    } catch (e) {
+        // Direct fail/block ho toh worker fallback chalega
+    }
+
+    // 2. Fallback: Cloudflare Worker (?site=...)
+    const workerRes = await fetchWithTimeout(buildWorkerSiteUrl(apiUrl), {
         headers: {
             "User-Agent": getRandomUserAgent(),
             "Accept": "application/json,text/plain,*/*",
             "Referer": `${SITE_ORIGIN}/`
         }
-    }, 8000);
+    }, 7500);
 
-    const rawText = await res.text();
-
-    if (isCaptchaOrChallenge(rawText)) {
+    const workerText = await workerRes.text();
+    if (isCaptchaOrChallenge(workerText)) {
         throw new Error("Captcha / bot challenge detected on target site");
     }
-
-    if (!res.ok) {
-        throw new Error(`Worker returned status ${res.status}`);
+    if (!workerRes.ok) {
+        throw new Error(`API returned status ${workerRes.status}`);
     }
 
-    let posts;
-    try {
-        posts = JSON.parse(rawText);
-    } catch (e) {
-        throw new Error("Invalid JSON response (possible captcha or block page)");
-    }
-
-    if (!Array.isArray(posts)) {
+    const parsed = JSON.parse(workerText);
+    if (!Array.isArray(parsed)) {
         throw new Error("Unexpected JSON structure");
     }
+    return parsed;
+}
 
-    return posts;
+async function fetchHtmlWithFallback(targetUrl) {
+    try {
+        const directRes = await fetchWithTimeout(targetUrl, {
+            headers: {
+                "User-Agent": getRandomUserAgent(),
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Referer": `${SITE_ORIGIN}/`
+            }
+        }, 6000);
+
+        if (directRes.ok) {
+            const html = await directRes.text();
+            if (html && !isCaptchaOrChallenge(html)) return html;
+        }
+    } catch (e) {}
+
+    try {
+        const workerRes = await fetchWithTimeout(buildWorkerSiteUrl(targetUrl), {
+            headers: {
+                "User-Agent": getRandomUserAgent(),
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Referer": `${SITE_ORIGIN}/`
+            }
+        }, 7000);
+
+        if (workerRes.ok) {
+            const html = await workerRes.text();
+            if (html && !isCaptchaOrChallenge(html)) return html;
+        }
+    } catch (e) {}
+
+    return '';
 }
 
 module.exports = async (req, res) => {
@@ -204,7 +242,11 @@ module.exports = async (req, res) => {
         }
 
         // --- LIST / SEARCH MODE ---
-        const posts = await fetchPostsViaWorker(searchQuery);
+        const wpApiUrl = searchQuery
+            ? `${SITE_ORIGIN}/wp-json/wp/v2/posts?search=${encodeURIComponent(searchQuery)}&per_page=20`
+            : `${SITE_ORIGIN}/wp-json/wp/v2/posts?per_page=20`;
+
+        const posts = await fetchJsonWithFallback(wpApiUrl);
 
         const entries = await Promise.all(
             posts.map(async (post) => {
@@ -212,26 +254,8 @@ module.exports = async (req, res) => {
                 const movieHref = post.link || '';
                 if (!title || !movieHref) return '';
 
-                let detailHtml = '';
-                let embedUrl = '';
-
-                try {
-                    const detailUrl = buildWorkerSiteUrl(movieHref);
-                    const detailRes = await fetchWithTimeout(detailUrl, {
-                        headers: {
-                            "User-Agent": getRandomUserAgent(),
-                            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                            "Referer": `${SITE_ORIGIN}/`
-                        }
-                    }, 7000);
-
-                    if (detailRes.ok) {
-                        detailHtml = await detailRes.text();
-                        embedUrl = extractEmbedUrl(detailHtml);
-                    }
-                } catch (err) {
-                    embedUrl = '';
-                }
+                const detailHtml = await fetchHtmlWithFallback(movieHref);
+                const embedUrl = extractEmbedUrl(detailHtml);
 
                 if (!embedUrl) return '';
 
