@@ -13,7 +13,7 @@ function getRandomUserAgent() {
     return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
 }
 
-async function fetchWithTimeout(url, options = {}, ms = 7500) {
+async function fetchWithTimeout(url, options = {}, ms = 8000) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), ms);
     try {
@@ -116,12 +116,12 @@ async function fetchPostsViaWorker(searchQuery) {
             "Accept": "application/json,text/plain,*/*",
             "Referer": `${SITE_ORIGIN}/`
         }
-    }, 8000);
+    }, 8500);
 
     const rawText = await res.text();
 
     if (isCloudflareChallengeHtml(rawText)) {
-        throw new Error("Captcha / bot challenge detected on target site");
+        throw new Error("Captcha / bot challenge detected via worker on search API");
     }
 
     if (!res.ok) {
@@ -132,14 +132,30 @@ async function fetchPostsViaWorker(searchQuery) {
     try {
         posts = JSON.parse(rawText);
     } catch (e) {
-        throw new Error("Invalid JSON response (possible captcha or block page)");
+        throw new Error("Invalid JSON response from worker");
     }
 
     if (!Array.isArray(posts)) {
-        throw new Error("Unexpected JSON structure");
+        throw new Error("Unexpected JSON structure from worker");
     }
 
     return posts;
+}
+
+async function fetchDetailHtmlViaWorker(movieHref) {
+    const workerUrl = buildWorkerSiteUrl(movieHref);
+    const res = await fetchWithTimeout(workerUrl, {
+        headers: {
+            "User-Agent": getRandomUserAgent(),
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Referer": `${SITE_ORIGIN}/`
+        }
+    }, 8500);
+
+    if (!res.ok) return '';
+    const html = await res.text();
+    if (!html || isCloudflareChallengeHtml(html)) return '';
+    return html;
 }
 
 module.exports = async (req, res) => {
@@ -201,7 +217,7 @@ module.exports = async (req, res) => {
             return res.status(404).send("Video stream link (.m3u8) not found in the source!");
         }
 
-        // --- LIST / SEARCH MODE ---
+        // --- LIST / SEARCH MODE (BOTH SEARCH & DETAIL VIA WORKER) ---
         const posts = await fetchPostsViaWorker(searchQuery);
 
         const entries = await Promise.all(
@@ -214,19 +230,8 @@ module.exports = async (req, res) => {
                 let embedUrl = '';
 
                 try {
-                    const detailUrl = buildWorkerSiteUrl(movieHref);
-                    const detailRes = await fetchWithTimeout(detailUrl, {
-                        headers: {
-                            "User-Agent": getRandomUserAgent(),
-                            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                            "Referer": `${SITE_ORIGIN}/`
-                        }
-                    }, 7500);
-
-                    if (detailRes.ok) {
-                        detailHtml = await detailRes.text();
-                        embedUrl = extractEmbedUrl(detailHtml);
-                    }
+                    detailHtml = await fetchDetailHtmlViaWorker(movieHref);
+                    embedUrl = extractEmbedUrl(detailHtml);
                 } catch (err) {
                     embedUrl = '';
                 }
