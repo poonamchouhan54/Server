@@ -104,60 +104,95 @@ function buildWorkerSiteUrl(targetUrl) {
     return `${WORKER_BASE}/?site=${encodeURIComponent(targetUrl)}`;
 }
 
-async function fetchPostsViaWorker(searchQuery) {
-    const wpApiUrl = searchQuery
-        ? `${SITE_ORIGIN}/wp-json/wp/v2/posts?search=${encodeURIComponent(searchQuery)}&per_page=20`
-        : `${SITE_ORIGIN}/wp-json/wp/v2/posts?per_page=20`;
+async function fetchJsonBothModes(wpApiUrl) {
+    const reasons = [];
 
-    const workerUrl = buildWorkerSiteUrl(wpApiUrl);
-    const res = await fetchWithTimeout(workerUrl, {
-        headers: {
-            "User-Agent": getRandomUserAgent(),
-            "Accept": "application/json,text/plain,*/*",
-            "Referer": `${SITE_ORIGIN}/`
-        }
-    }, 8500);
-
-    const rawText = await res.text();
-
-    if (isCloudflareChallengeHtml(rawText)) {
-        throw new Error("[SEARCH_API] Captcha / bot challenge detected");
-    }
-
-    if (!res.ok) {
-        throw new Error(`[SEARCH_API] Worker returned status ${res.status}`);
-    }
-
-    let posts;
+    // 1. Without worker (Direct)
     try {
-        posts = JSON.parse(rawText);
-    } catch (e) {
-        throw new Error("[SEARCH_API] Invalid JSON response");
+        const directRes = await fetchWithTimeout(wpApiUrl, {
+            headers: {
+                "User-Agent": getRandomUserAgent(),
+                "Accept": "application/json,text/plain,*/*",
+                "Referer": `${SITE_ORIGIN}/`
+            }
+        }, 7000);
+
+        const directText = await directRes.text();
+        if (isCloudflareChallengeHtml(directText)) {
+            reasons.push(`Direct: Challenge (${directRes.status})`);
+        } else if (!directRes.ok) {
+            reasons.push(`Direct: Status ${directRes.status}`);
+        } else {
+            const parsed = JSON.parse(directText);
+            if (Array.isArray(parsed)) return { posts: parsed, mode: 'direct' };
+            reasons.push("Direct: Invalid JSON array");
+        }
+    } catch (err) {
+        reasons.push(`Direct: ${err.message}`);
     }
 
-    if (!Array.isArray(posts)) {
-        throw new Error("[SEARCH_API] Unexpected JSON structure");
+    // 2. With worker
+    try {
+        const workerRes = await fetchWithTimeout(buildWorkerSiteUrl(wpApiUrl), {
+            headers: {
+                "User-Agent": getRandomUserAgent(),
+                "Accept": "application/json,text/plain,*/*",
+                "Referer": `${SITE_ORIGIN}/`
+            }
+        }, 8500);
+
+        const workerText = await workerRes.text();
+        if (isCloudflareChallengeHtml(workerText)) {
+            reasons.push(`Worker: Challenge (${workerRes.status})`);
+        } else if (!workerRes.ok) {
+            reasons.push(`Worker: Status ${workerRes.status}`);
+        } else {
+            const parsed = JSON.parse(workerText);
+            if (Array.isArray(parsed)) return { posts: parsed, mode: 'worker' };
+            reasons.push("Worker: Invalid JSON array");
+        }
+    } catch (err) {
+        reasons.push(`Worker: ${err.message}`);
     }
 
-    return posts;
+    throw new Error(`[SEARCH_API] Failed in both modes -> ${reasons.join(' | ')}`);
 }
 
-async function fetchDetailHtmlViaWorker(movieHref) {
-    const workerUrl = buildWorkerSiteUrl(movieHref);
-    const res = await fetchWithTimeout(workerUrl, {
-        headers: {
-            "User-Agent": getRandomUserAgent(),
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Referer": `${SITE_ORIGIN}/`
-        }
-    }, 8500);
+async function fetchDetailHtmlBothModes(movieHref) {
+    // 1. Without worker (Direct)
+    try {
+        const directRes = await fetchWithTimeout(movieHref, {
+            headers: {
+                "User-Agent": getRandomUserAgent(),
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Referer": `${SITE_ORIGIN}/`
+            }
+        }, 6500);
 
-    const html = await res.text();
-    return {
-        status: res.status,
-        challenged: isCloudflareChallengeHtml(html),
-        html: (!res.ok || !html || isCloudflareChallengeHtml(html)) ? '' : html
-    };
+        const directHtml = await directRes.text();
+        if (directRes.ok && directHtml && !isCloudflareChallengeHtml(directHtml)) {
+            return { html: directHtml, mode: 'direct', status: directRes.status };
+        }
+    } catch (e) {}
+
+    // 2. With worker
+    try {
+        const workerRes = await fetchWithTimeout(buildWorkerSiteUrl(movieHref), {
+            headers: {
+                "User-Agent": getRandomUserAgent(),
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Referer": `${SITE_ORIGIN}/`
+            }
+        }, 8000);
+
+        const workerHtml = await workerRes.text();
+        if (workerRes.ok && workerHtml && !isCloudflareChallengeHtml(workerHtml)) {
+            return { html: workerHtml, mode: 'worker', status: workerRes.status };
+        }
+        return { html: '', mode: 'worker', status: workerRes.status };
+    } catch (e) {
+        return { html: '', mode: 'worker', status: 0 };
+    }
 }
 
 module.exports = async (req, res) => {
@@ -207,7 +242,9 @@ module.exports = async (req, res) => {
             }, 8000);
 
             if (!streamRes.ok) {
-                return res.status(403).send(`Blocked or Forbidden! Server status: ${streamRes.status} | URL: ${embedUrl}`);
+                return res.status(streamRes.status === 403 ? 403 : streamRes.status).send(
+                    `Blocked or Forbidden! Server status: ${streamRes.status} | URL: ${embedUrl}`
+                );
             }
 
             const source = await streamRes.text();
@@ -220,12 +257,15 @@ module.exports = async (req, res) => {
             return res.status(404).send("Video stream link (.m3u8) not found in the source!");
         }
 
-        // --- LIST / SEARCH MODE ---
-        const posts = await fetchPostsViaWorker(searchQuery);
+        // --- LIST / SEARCH MODE (BOTH DIRECT & WORKER FOR SEARCH + DETAIL) ---
+        const wpApiUrl = searchQuery
+            ? `${SITE_ORIGIN}/wp-json/wp/v2/posts?search=${encodeURIComponent(searchQuery)}&per_page=20`
+            : `${SITE_ORIGIN}/wp-json/wp/v2/posts?per_page=20`;
 
-        let challengedDetailCount = 0;
-        let failedDetailCount = 0;
+        const { posts, mode: searchMode } = await fetchJsonBothModes(wpApiUrl);
+
         let speedoFoundCount = 0;
+        let detailEmptyCount = 0;
 
         const entries = await Promise.all(
             posts.map(async (post) => {
@@ -233,24 +273,16 @@ module.exports = async (req, res) => {
                 const movieHref = post.link || '';
                 if (!title || !movieHref) return '';
 
-                let detailHtml = '';
-                let embedUrl = '';
+                const detailResult = await fetchDetailHtmlBothModes(movieHref);
+                const embedUrl = extractEmbedUrl(detailResult.html);
 
-                try {
-                    const detailObj = await fetchDetailHtmlViaWorker(movieHref);
-                    if (detailObj.challenged) challengedDetailCount++;
-                    if (!detailObj.html) failedDetailCount++;
-                    detailHtml = detailObj.html;
-                    embedUrl = extractEmbedUrl(detailHtml);
-                } catch (err) {
-                    failedDetailCount++;
-                    embedUrl = '';
+                if (!embedUrl) {
+                    detailEmptyCount++;
+                    return '';
                 }
 
-                if (!embedUrl) return '';
-
                 speedoFoundCount++;
-                const imgUrl = extractPosterFromPost(post, detailHtml);
+                const imgUrl = extractPosterFromPost(post, detailResult.html);
                 return `#EXTINF:-1 tvg-logo="${imgUrl}" group-title="✨Mymovies",${title}\n${embedUrl}\n`;
             })
         );
@@ -258,20 +290,15 @@ module.exports = async (req, res) => {
         if (isDebug) {
             const debugReport = [
                 "#EXTM3U",
+                `#DEBUG searchMode=${searchMode}`,
                 `#DEBUG postsCount=${posts.length}`,
-                `#DEBUG challengedDetailCount=${challengedDetailCount}`,
-                `#DEBUG failedDetailCount=${failedDetailCount}`,
                 `#DEBUG speedoFoundCount=${speedoFoundCount}`,
-                `#DEBUG firstPostHref=${(posts[0] && posts[0].link) || 'none'}`,
+                `#DEBUG detailEmptyCount=${detailEmptyCount}`,
                 ...entries.filter(Boolean)
             ].join('\n');
 
             res.setHeader('Content-Type', 'text/plain; charset=utf-8');
             return res.status(200).send(debugReport);
-        }
-
-        if (posts.length > 0 && speedoFoundCount === 0 && challengedDetailCount > 0) {
-            throw new Error(`[DETAIL_PAGE] Captcha / bot challenge on ${challengedDetailCount}/${posts.length} movie pages`);
         }
 
         const playlist = "#EXTM3U\n" + entries.join('');
