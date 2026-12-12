@@ -7,12 +7,13 @@ const USER_AGENTS = [
 ];
 
 const SITE_ORIGIN = "https://prmovies.press";
+const WORKER_BASE = "https://bold-darkness-d959.poonamchouhan076.workers.dev";
 
 function getRandomUserAgent() {
     return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
 }
 
-async function fetchWithTimeout(url, options = {}, ms = 7000) {
+async function fetchWithTimeout(url, options = {}, ms = 7500) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), ms);
     try {
@@ -99,6 +100,48 @@ function extractPosterFromPost(post, detailHtml = '') {
     return '';
 }
 
+function buildWorkerSiteUrl(targetUrl) {
+    return `${WORKER_BASE}/?site=${encodeURIComponent(targetUrl)}`;
+}
+
+async function fetchPostsViaWorker(searchQuery) {
+    const wpApiUrl = searchQuery
+        ? `${SITE_ORIGIN}/wp-json/wp/v2/posts?search=${encodeURIComponent(searchQuery)}&per_page=20`
+        : `${SITE_ORIGIN}/wp-json/wp/v2/posts?per_page=20`;
+
+    const workerUrl = buildWorkerSiteUrl(wpApiUrl);
+    const res = await fetchWithTimeout(workerUrl, {
+        headers: {
+            "User-Agent": getRandomUserAgent(),
+            "Accept": "application/json,text/plain,*/*",
+            "Referer": `${SITE_ORIGIN}/`
+        }
+    }, 8000);
+
+    const rawText = await res.text();
+
+    if (isCloudflareChallengeHtml(rawText)) {
+        throw new Error("Captcha / bot challenge detected on target site");
+    }
+
+    if (!res.ok) {
+        throw new Error(`Worker returned status ${res.status}`);
+    }
+
+    let posts;
+    try {
+        posts = JSON.parse(rawText);
+    } catch (e) {
+        throw new Error("Invalid JSON response (possible captcha or block page)");
+    }
+
+    if (!Array.isArray(posts)) {
+        throw new Error("Unexpected JSON structure");
+    }
+
+    return posts;
+}
+
 module.exports = async (req, res) => {
     try {
         res.setHeader('Access-Control-Allow-Origin', '*');
@@ -158,39 +201,8 @@ module.exports = async (req, res) => {
             return res.status(404).send("Video stream link (.m3u8) not found in the source!");
         }
 
-        // --- LIST / SEARCH MODE (DIRECT HIT) ---
-        const wpApiUrl = searchQuery
-            ? `${SITE_ORIGIN}/wp-json/wp/v2/posts?search=${encodeURIComponent(searchQuery)}&per_page=20`
-            : `${SITE_ORIGIN}/wp-json/wp/v2/posts?per_page=20`;
-
-        const apiRes = await fetchWithTimeout(wpApiUrl, {
-            headers: {
-                "User-Agent": getRandomUserAgent(),
-                "Accept": "application/json,text/plain,*/*",
-                "Referer": `${SITE_ORIGIN}/`
-            }
-        }, 7000);
-
-        const rawText = await apiRes.text();
-
-        if (isCloudflareChallengeHtml(rawText)) {
-            throw new Error("Cloudflare challenge on direct API request");
-        }
-
-        if (!apiRes.ok) {
-            throw new Error(`WP JSON API returned status ${apiRes.status}`);
-        }
-
-        let posts;
-        try {
-            posts = JSON.parse(rawText);
-        } catch (e) {
-            throw new Error("Invalid JSON returned by API");
-        }
-
-        if (!Array.isArray(posts)) {
-            throw new Error("Unexpected JSON response format");
-        }
+        // --- LIST / SEARCH MODE ---
+        const posts = await fetchPostsViaWorker(searchQuery);
 
         const entries = await Promise.all(
             posts.map(async (post) => {
@@ -202,13 +214,14 @@ module.exports = async (req, res) => {
                 let embedUrl = '';
 
                 try {
-                    const detailRes = await fetchWithTimeout(movieHref, {
+                    const detailUrl = buildWorkerSiteUrl(movieHref);
+                    const detailRes = await fetchWithTimeout(detailUrl, {
                         headers: {
                             "User-Agent": getRandomUserAgent(),
                             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                             "Referer": `${SITE_ORIGIN}/`
                         }
-                    }, 6500);
+                    }, 7500);
 
                     if (detailRes.ok) {
                         detailHtml = await detailRes.text();
