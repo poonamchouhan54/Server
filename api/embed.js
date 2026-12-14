@@ -6,7 +6,10 @@ const USER_AGENTS = [
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
 ];
 
-const SITE_ORIGIN = "https://prmovies.press";
+const SITE_CANDIDATES = [
+    "https://prmovies.institute/",
+    "https://prmovies.press/"
+];
 const WORKER_BASE = "https://bold-darkness-d959.poonamchouhan076.workers.dev";
 
 function getRandomUserAgent() {
@@ -104,16 +107,16 @@ function buildWorkerSiteUrl(targetUrl) {
     return `${WORKER_BASE}/?site=${encodeURIComponent(targetUrl)}`;
 }
 
-async function fetchJsonBothModes(wpApiUrl) {
+async function fetchJsonBothModes(wpApiUrl, siteOrigin) {
     const reasons = [];
 
-    // 1. Without worker (Direct)
+    // 1. Direct
     try {
         const directRes = await fetchWithTimeout(wpApiUrl, {
             headers: {
                 "User-Agent": getRandomUserAgent(),
                 "Accept": "application/json,text/plain,*/*",
-                "Referer": `${SITE_ORIGIN}/`
+                "Referer": `${siteOrigin}/`
             }
         }, 7000);
 
@@ -131,13 +134,13 @@ async function fetchJsonBothModes(wpApiUrl) {
         reasons.push(`Direct: ${err.message}`);
     }
 
-    // 2. With worker
+    // 2. Worker
     try {
         const workerRes = await fetchWithTimeout(buildWorkerSiteUrl(wpApiUrl), {
             headers: {
                 "User-Agent": getRandomUserAgent(),
                 "Accept": "application/json,text/plain,*/*",
-                "Referer": `${SITE_ORIGIN}/`
+                "Referer": `${siteOrigin}/`
             }
         }, 8500);
 
@@ -155,17 +158,17 @@ async function fetchJsonBothModes(wpApiUrl) {
         reasons.push(`Worker: ${err.message}`);
     }
 
-    throw new Error(`[SEARCH_API] Failed in both modes -> ${reasons.join(' | ')}`);
+    throw new Error(`[SEARCH_API] Failed in both modes (${wpApiUrl}) -> ${reasons.join(' | ')}`);
 }
 
-async function fetchDetailHtmlBothModes(movieHref) {
-    // 1. Without worker (Direct)
+async function fetchDetailHtmlBothModes(movieHref, siteOrigin) {
+    // 1. Direct
     try {
         const directRes = await fetchWithTimeout(movieHref, {
             headers: {
                 "User-Agent": getRandomUserAgent(),
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Referer": `${SITE_ORIGIN}/`
+                "Referer": `${siteOrigin}/`
             }
         }, 6500);
 
@@ -175,13 +178,13 @@ async function fetchDetailHtmlBothModes(movieHref) {
         }
     } catch (e) {}
 
-    // 2. With worker
+    // 2. Worker
     try {
         const workerRes = await fetchWithTimeout(buildWorkerSiteUrl(movieHref), {
             headers: {
                 "User-Agent": getRandomUserAgent(),
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Referer": `${SITE_ORIGIN}/`
+                "Referer": `${siteOrigin}/`
             }
         }, 8000);
 
@@ -193,6 +196,16 @@ async function fetchDetailHtmlBothModes(movieHref) {
     } catch (e) {
         return { html: '', mode: 'worker', status: 0 };
     }
+}
+
+async function mapInBatches(items, batchSize, fn) {
+    const results = [];
+    for (let i = 0; i < items.length; i += batchSize) {
+        const chunk = items.slice(i, i + batchSize);
+        const chunkResults = await Promise.all(chunk.map(fn));
+        results.push(...chunkResults);
+    }
+    return results;
 }
 
 module.exports = async (req, res) => {
@@ -216,14 +229,16 @@ module.exports = async (req, res) => {
             }
         }
 
+        const liveSiteWithSlash = await getLiveDomain(SITE_CANDIDATES);
+        const siteOrigin = liveSiteWithSlash.replace(/\/$/, "");
+
         // --- PLAY MODE ---
         if (play) {
             play = play.split('|')[0].split('?')[0].replace('.m3u8', '').replace('.html', '').replace(/^\/+/, '').trim();
 
-            const officialSite = `${SITE_ORIGIN}/`;
+            const officialSite = `${siteOrigin}/`;
             const streamBase = await getLiveDomain(["https://speedostream1.com/", "https://speedostream.com/"]);
             const embedUrl = `${streamBase.replace(/\/$/, "")}/embed-${play}.html`;
-            const cleanOrigin = officialSite.replace(/\/$/, "");
 
             const streamRes = await fetchWithTimeout(embedUrl, {
                 headers: {
@@ -233,7 +248,7 @@ module.exports = async (req, res) => {
                     "User-Agent": getRandomUserAgent(),
                     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
                     "Referer": officialSite,
-                    "Origin": cleanOrigin,
+                    "Origin": siteOrigin,
                     "Sec-Fetch-Dest": "iframe",
                     "Sec-Fetch-Mode": "navigate",
                     "Sec-Fetch-Site": "cross-site",
@@ -257,39 +272,38 @@ module.exports = async (req, res) => {
             return res.status(404).send("Video stream link (.m3u8) not found in the source!");
         }
 
-        // --- LIST / SEARCH MODE (BOTH DIRECT & WORKER FOR SEARCH + DETAIL) ---
+        // --- LIST / SEARCH MODE ---
         const wpApiUrl = searchQuery
-            ? `${SITE_ORIGIN}/wp-json/wp/v2/posts?search=${encodeURIComponent(searchQuery)}&per_page=20`
-            : `${SITE_ORIGIN}/wp-json/wp/v2/posts?per_page=20`;
+            ? `${siteOrigin}/wp-json/wp/v2/posts?search=${encodeURIComponent(searchQuery)}&per_page=15`
+            : `${siteOrigin}/wp-json/wp/v2/posts?per_page=15`;
 
-        const { posts, mode: searchMode } = await fetchJsonBothModes(wpApiUrl);
+        const { posts, mode: searchMode } = await fetchJsonBothModes(wpApiUrl, siteOrigin);
 
         let speedoFoundCount = 0;
         let detailEmptyCount = 0;
 
-        const entries = await Promise.all(
-            posts.map(async (post) => {
-                const title = decodeHtmlEntities((post.title && post.title.rendered) ? post.title.rendered : '');
-                const movieHref = post.link || '';
-                if (!title || !movieHref) return '';
+        const entries = await mapInBatches(posts, 4, async (post) => {
+            const title = decodeHtmlEntities((post.title && post.title.rendered) ? post.title.rendered : '');
+            const movieHref = post.link || '';
+            if (!title || !movieHref) return '';
 
-                const detailResult = await fetchDetailHtmlBothModes(movieHref);
-                const embedUrl = extractEmbedUrl(detailResult.html);
+            const detailResult = await fetchDetailHtmlBothModes(movieHref, siteOrigin);
+            const embedUrl = extractEmbedUrl(detailResult.html);
 
-                if (!embedUrl) {
-                    detailEmptyCount++;
-                    return '';
-                }
+            if (!embedUrl) {
+                detailEmptyCount++;
+                return '';
+            }
 
-                speedoFoundCount++;
-                const imgUrl = extractPosterFromPost(post, detailResult.html);
-                return `#EXTINF:-1 tvg-logo="${imgUrl}" group-title="✨Mymovies",${title}\n${embedUrl}\n`;
-            })
-        );
+            speedoFoundCount++;
+            const imgUrl = extractPosterFromPost(post, detailResult.html);
+            return `#EXTINF:-1 tvg-logo="${imgUrl}" group-title="✨Mymovies",${title}\n${embedUrl}\n`;
+        });
 
         if (isDebug) {
             const debugReport = [
                 "#EXTM3U",
+                `#DEBUG siteOrigin=${siteOrigin}`,
                 `#DEBUG searchMode=${searchMode}`,
                 `#DEBUG postsCount=${posts.length}`,
                 `#DEBUG speedoFoundCount=${speedoFoundCount}`,
