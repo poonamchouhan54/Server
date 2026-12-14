@@ -11,34 +11,16 @@ const SITE_CANDIDATES = [
     "https://prmovies.press/"
 ];
 const WORKER_BASE = "https://bold-darkness-d959.poonamchouhan076.workers.dev";
-const ENABLE_WORKER_FALLBACK = true;
 
-// In-memory session store (resets on Vercel cold start; set CF_COOKIE env var for persistence across restarts)
-let sessionStore = {
-    cookie: process.env.CF_COOKIE || '',
-    userAgent: process.env.CF_USER_AGENT || USER_AGENTS[1],
-    domain: process.env.CF_DOMAIN || '',
-    updatedAt: process.env.CF_COOKIE ? 'env' : null
+let localSession = {
+    cookie: '',
+    userAgent: USER_AGENTS[1],
+    domain: '',
+    updatedAt: null
 };
 
-function getActiveUserAgent() {
-    if (sessionStore.cookie && sessionStore.userAgent) {
-        return sessionStore.userAgent;
-    }
+function getRandomUserAgent() {
     return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
-}
-
-function buildRequestHeaders(siteOrigin, acceptHeader, useSavedCookie = true) {
-    const headers = {
-        "User-Agent": useSavedCookie && sessionStore.cookie ? getActiveUserAgent() : USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)],
-        "Accept": acceptHeader,
-        "Accept-Language": "en-US,en;q=0.9",
-        "Referer": `${siteOrigin}/`
-    };
-    if (useSavedCookie && sessionStore.cookie) {
-        headers["Cookie"] = sessionStore.cookie;
-    }
-    return headers;
 }
 
 async function fetchWithTimeout(url, options = {}, ms = 8000) {
@@ -51,15 +33,54 @@ async function fetchWithTimeout(url, options = {}, ms = 8000) {
     }
 }
 
+function extractSetCookies(res) {
+    if (!res || !res.headers) return '';
+    if (typeof res.headers.raw === 'function') {
+        const rawHeaders = res.headers.raw()['set-cookie'] || [];
+        return rawHeaders
+            .map(line => line.split(';')[0].trim())
+            .filter(Boolean)
+            .join('; ');
+    }
+    const single = res.headers.get('set-cookie');
+    return single ? single.split(';')[0].trim() : '';
+}
+
+async function saveSessionToWorker(sessionObj) {
+    localSession = { ...localSession, ...sessionObj, updatedAt: new Date().toISOString() };
+    try {
+        await fetchWithTimeout(`${WORKER_BASE}/save-session`, {
+            method: 'POST',
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(localSession)
+        }, 5000);
+    } catch (e) {}
+}
+
+async function loadSessionFromWorker() {
+    try {
+        const res = await fetchWithTimeout(`${WORKER_BASE}/get-session`, {
+            headers: { "Accept": "application/json" }
+        }, 5000);
+        if (res.ok) {
+            const data = await res.json();
+            if (data && (data.cookie || data.domain || data.userAgent)) {
+                localSession = { ...localSession, ...data };
+            }
+        }
+    } catch (e) {}
+    return localSession;
+}
+
 async function getLiveDomain(testUrls) {
-    if (sessionStore.domain) {
-        return sessionStore.domain.endsWith('/') ? sessionStore.domain : `${sessionStore.domain}/`;
+    if (localSession.domain) {
+        return localSession.domain.endsWith('/') ? localSession.domain : `${localSession.domain}/`;
     }
     for (let url of testUrls) {
         try {
             const res = await fetchWithTimeout(url, {
                 method: 'HEAD',
-                headers: buildRequestHeaders(url.replace(/\/$/, ""), "*/*", false)
+                headers: { "User-Agent": getRandomUserAgent() }
             }, 4000);
             if (res.ok) return new URL(res.url).origin + "/";
         } catch (e) {}
@@ -176,18 +197,36 @@ function extractPostsFromSearchHtml(html = '') {
     return items.slice(0, 15);
 }
 
-function buildWorkerSiteUrl(targetUrl) {
-    return `${WORKER_BASE}/?site=${encodeURIComponent(targetUrl)}`;
+function buildTargetHeaders(siteOrigin, acceptHeader, session) {
+    const headers = {
+        "User-Agent": (session && session.userAgent) || getRandomUserAgent(),
+        "Accept": acceptHeader,
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": `${siteOrigin}/`
+    };
+    if (session && session.cookie) {
+        headers["Cookie"] = session.cookie;
+    }
+    return headers;
 }
 
-async function fetchHtmlBothModes(targetUrl, siteOrigin, acceptHeader = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8") {
+async function fetchWithSession(targetUrl, siteOrigin, acceptHeader, session) {
     const reasons = [];
 
-    // 1. Direct (with saved cookie/UA if available)
+    // 1. Direct with saved session cookie
     try {
         const directRes = await fetchWithTimeout(targetUrl, {
-            headers: buildRequestHeaders(siteOrigin, acceptHeader, true)
-        }, 7000);
+            headers: buildTargetHeaders(siteOrigin, acceptHeader, session)
+        }, 7500);
+
+        const cookiesFound = extractSetCookies(directRes);
+        if (cookiesFound) {
+            await saveSessionToWorker({
+                domain: siteOrigin,
+                cookie: session && session.cookie ? `${session.cookie}; ${cookiesFound}` : cookiesFound,
+                userAgent: (session && session.userAgent) || USER_AGENTS[1]
+            });
+        }
 
         const directText = await directRes.text();
         if (isCloudflareChallengeHtml(directText)) {
@@ -195,56 +234,51 @@ async function fetchHtmlBothModes(targetUrl, siteOrigin, acceptHeader = "text/ht
         } else if (!directRes.ok) {
             reasons.push(`Direct: Status ${directRes.status}`);
         } else if (directText) {
-            return { text: directText, mode: 'direct', status: directRes.status };
+            return { text: directText, mode: 'direct-session', status: directRes.status };
         }
     } catch (err) {
         reasons.push(`Direct: ${err.message}`);
     }
 
-    // 2. Worker fallback (optional)
-    if (ENABLE_WORKER_FALLBACK && WORKER_BASE) {
-        try {
-            const workerRes = await fetchWithTimeout(buildWorkerSiteUrl(targetUrl), {
-                headers: buildRequestHeaders(siteOrigin, acceptHeader, false)
-            }, 8500);
+    // 2. Worker fallback with saved session
+    try {
+        const workerUrl = `${WORKER_BASE}/?site=${encodeURIComponent(targetUrl)}`;
+        const workerRes = await fetchWithTimeout(workerUrl, {
+            headers: buildTargetHeaders(siteOrigin, acceptHeader, session)
+        }, 8500);
 
-            const workerText = await workerRes.text();
-            if (isCloudflareChallengeHtml(workerText)) {
-                reasons.push(`Worker: Challenge (${workerRes.status})`);
-            } else if (!workerRes.ok) {
-                reasons.push(`Worker: Status ${workerRes.status}`);
-            } else if (workerText) {
-                return { text: workerText, mode: 'worker', status: workerRes.status };
-            }
-        } catch (err) {
-            reasons.push(`Worker: ${err.message}`);
+        const workerText = await workerRes.text();
+        if (isCloudflareChallengeHtml(workerText)) {
+            reasons.push(`Worker: Challenge (${workerRes.status})`);
+        } else if (!workerRes.ok) {
+            reasons.push(`Worker: Status ${workerRes.status}`);
+        } else if (workerText) {
+            return { text: workerText, mode: 'worker-session', status: workerRes.status };
         }
+    } catch (err) {
+        reasons.push(`Worker: ${err.message}`);
     }
 
     return { text: '', mode: 'none', status: 0, reasons };
 }
 
-async function fetchPostsWithFallback(searchQuery, siteOrigin) {
+async function fetchPostsWithSession(searchQuery, siteOrigin, session) {
     const wpApiUrl = searchQuery
         ? `${siteOrigin}/wp-json/wp/v2/posts?search=${encodeURIComponent(searchQuery)}&per_page=15`
         : `${siteOrigin}/wp-json/wp/v2/posts?per_page=15`;
 
-    const apiResult = await fetchHtmlBothModes(
+    const apiResult = await fetchWithSession(
         wpApiUrl,
         siteOrigin,
-        "application/json,text/plain,*/*"
+        "application/json,text/plain,*/*",
+        session
     );
 
     if (apiResult.text) {
         try {
             const parsed = JSON.parse(apiResult.text);
             if (Array.isArray(parsed) && parsed.length > 0) {
-                return {
-                    posts: parsed,
-                    mode: apiResult.mode,
-                    source: 'wp-json',
-                    reasons: apiResult.reasons || []
-                };
+                return { posts: parsed, mode: apiResult.mode, source: 'wp-json' };
             }
         } catch (e) {}
     }
@@ -253,38 +287,25 @@ async function fetchPostsWithFallback(searchQuery, siteOrigin) {
         ? `${siteOrigin}/?s=${encodeURIComponent(searchQuery)}`
         : `${siteOrigin}/`;
 
-    const htmlResult = await fetchHtmlBothModes(
+    const htmlResult = await fetchWithSession(
         htmlSearchUrl,
         siteOrigin,
-        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        session
     );
 
     if (htmlResult.text) {
         const htmlPosts = extractPostsFromSearchHtml(htmlResult.text);
         if (htmlPosts.length > 0) {
-            return {
-                posts: htmlPosts,
-                mode: htmlResult.mode,
-                source: 'html-search',
-                reasons: [...(apiResult.reasons || []), ...(htmlResult.reasons || [])]
-            };
+            return { posts: htmlPosts, mode: htmlResult.mode, source: 'html-search' };
         }
     }
 
     const allReasons = [
         ...(apiResult.reasons || []),
-        ...(htmlResult.reasons || ['HTML search returned 0 posts'])
+        ...(htmlResult.reasons || ['No posts found'])
     ];
     throw new Error(`[SEARCH_API] Failed -> ${allReasons.join(' | ')}`);
-}
-
-async function fetchDetailHtmlBothModes(movieHref, siteOrigin) {
-    const res = await fetchHtmlBothModes(
-        movieHref,
-        siteOrigin,
-        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-    );
-    return { html: res.text || '', mode: res.mode, status: res.status };
 }
 
 async function mapInBatches(items, batchSize, fn) {
@@ -295,38 +316,6 @@ async function mapInBatches(items, batchSize, fn) {
         results.push(...chunkResults);
     }
     return results;
-}
-
-function renderCaptchaPage(statusMsg = '') {
-    return `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Session & Cookie Config</title>
-<style>
-body{background:#111;color:#fff;font-family:sans-serif;padding:18px;max-width:680px;margin:auto}
-input,textarea,button{width:100%;padding:10px;margin:8px 0;border-radius:6px;border:1px solid #333;background:#1e1e1e;color:#fff;box-sizing:border-box}
-button{background:#e50914;border:none;font-weight:bold;cursor:pointer}
-.msg{background:#1f3a24;border:1px solid #3c763d;padding:10px;border-radius:6px;margin-bottom:12px}
-small{color:#aaa}
-</style>
-</head>
-<body>
-<h2>Session / Cookie Setup</h2>
-${statusMsg ? `<div class="msg">${statusMsg}</div>` : ''}
-<form method="POST" action="/api/embed?captcha=1">
-  <label>Active Domain (optional)</label>
-  <input type="text" name="domain" value="${sessionStore.domain}" placeholder="https://prmovies.institute" />
-  <label>User-Agent</label>
-  <input type="text" name="userAgent" value="${sessionStore.userAgent}" />
-  <label>Cookie String</label>
-  <textarea name="cookie" rows="4" placeholder="cf_clearance=...; ...">${sessionStore.cookie}</textarea>
-  <button type="submit">Save Session</button>
-</form>
-<small>Note: Cloudflare challenge cookies are normally tied to the solving client's IP/fingerprint, so server-side reuse may still hit 403 if Cloudflare enforces strict binding.</small>
-</body>
-</html>`;
 }
 
 async function parseRequestBody(req) {
@@ -347,6 +336,46 @@ async function parseRequestBody(req) {
     });
 }
 
+function renderCaptchaBridge(targetUrl, challengeHtml, extractedCookies, statusMessage = '') {
+    return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Captcha / Session Bridge</title>
+<style>
+body{background:#111;color:#fff;font-family:sans-serif;padding:14px;margin:0}
+.box{background:#1b1b1b;border:1px solid #333;border-radius:8px;padding:12px;margin-bottom:14px}
+input,textarea,button{width:100%;padding:9px;margin:6px 0;border-radius:6px;border:1px solid #333;background:#111;color:#fff;box-sizing:border-box}
+button{background:#e50914;border:none;font-weight:bold;cursor:pointer}
+.ok{background:#19351f;border:1px solid #2e7d32;padding:10px;border-radius:6px;margin-bottom:10px}
+iframe{width:100%;height:340px;border:1px solid #444;border-radius:8px;background:#fff}
+small{color:#aaa;display:block;line-height:1.4}
+</style>
+</head>
+<body>
+<div class="box">
+  <h3>Challenge / Session Capture</h3>
+  ${statusMessage ? `<div class="ok">${statusMessage}</div>` : ''}
+  <form method="POST" action="/api/embed?captcha=1">
+    <label>Target Domain</label>
+    <input type="text" name="domain" value="${targetUrl}" />
+    <label>User-Agent</label>
+    <input type="text" name="userAgent" value="${localSession.userAgent || USER_AGENTS[1]}" />
+    <label>Session Cookie (auto-detected if returned, or paste here)</label>
+    <textarea name="cookie" rows="3" placeholder="cf_clearance=...; PHPSESSID=...">${extractedCookies || localSession.cookie || ''}</textarea>
+    <button type="submit">Save Session to Worker & All Users</button>
+  </form>
+  <small>Target response from: <b>${targetUrl}</b>. If Cloudflare shows a JS/Turnstile challenge below, note that cross-origin browser challenges may block iframe interaction and require opening the target site directly in your browser to copy cookies.</small>
+</div>
+<div class="box">
+  <h4>Target Page / Challenge Preview</h4>
+  <iframe srcdoc="${(challengeHtml || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>
+</div>
+</body>
+</html>`;
+}
+
 module.exports = async (req, res) => {
     try {
         res.setHeader('Access-Control-Allow-Origin', '*');
@@ -357,26 +386,63 @@ module.exports = async (req, res) => {
         }
 
         const parsedUrl = new URL(req.url || '/', `https://${(req.headers && req.headers.host) || 'localhost'}`);
-        const hasCaptchaParam =
+        const isCaptchaRoute =
             parsedUrl.searchParams.has('captcha') ||
             parsedUrl.searchParams.has('captch') ||
             (req.query && ('captcha' in req.query || 'captch' in req.query));
 
-        // --- CAPTCHA / SESSION CONFIG MODE ---
-        if (hasCaptchaParam) {
+        await loadSessionFromWorker();
+
+        // --- CAPTCHA / CHALLENGE SESSION ROUTE ---
+        if (isCaptchaRoute) {
             if (req.method === 'POST') {
                 const body = await parseRequestBody(req);
-                if (typeof body.cookie === 'string') sessionStore.cookie = body.cookie.trim();
-                if (typeof body.userAgent === 'string' && body.userAgent.trim()) sessionStore.userAgent = body.userAgent.trim();
-                if (typeof body.domain === 'string') sessionStore.domain = body.domain.trim();
-                sessionStore.updatedAt = new Date().toISOString();
+                const newDomain = (body.domain || '').trim();
+                const newCookie = (body.cookie || '').trim();
+                const newUA = (body.userAgent || '').trim() || localSession.userAgent || USER_AGENTS[1];
+
+                await saveSessionToWorker({
+                    domain: newDomain,
+                    cookie: newCookie,
+                    userAgent: newUA
+                });
 
                 res.setHeader('Content-Type', 'text/html; charset=utf-8');
-                return res.status(200).send(renderCaptchaPage('Session saved in memory.'));
+                return res.status(200).send(
+                    renderCaptchaBridge(newDomain || SITE_CANDIDATES[0], '', newCookie, 'Saved session for users.')
+                );
+            }
+
+            const targetSite = await getLiveDomain(SITE_CANDIDATES);
+            const ua = localSession.userAgent || USER_AGENTS[1];
+            const probeRes = await fetchWithTimeout(targetSite, {
+                headers: {
+                    "User-Agent": ua,
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "en-US,en;q=0.9"
+                }
+            }, 8000);
+
+            const foundCookies = extractSetCookies(probeRes);
+            const htmlBody = await probeRes.text();
+
+            if (foundCookies) {
+                await saveSessionToWorker({
+                    domain: targetSite,
+                    cookie: foundCookies,
+                    userAgent: ua
+                });
             }
 
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
-            return res.status(200).send(renderCaptchaPage());
+            return res.status(200).send(
+                renderCaptchaBridge(
+                    targetSite,
+                    htmlBody,
+                    foundCookies,
+                    foundCookies ? `Captured cookie automatically: ${foundCookies}` : ''
+                )
+            );
         }
 
         let play = (req.query && req.query.play) || parsedUrl.searchParams.get('play') || null;
@@ -403,7 +469,7 @@ module.exports = async (req, res) => {
 
             const streamRes = await fetchWithTimeout(embedUrl, {
                 headers: {
-                    ...buildRequestHeaders(officialSite, "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8", true),
+                    ...buildTargetHeaders(officialSite, "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8", localSession),
                     "Host": new URL(streamBase).host,
                     "Connection": "keep-alive",
                     "Cache-Control": "max-age=0",
@@ -430,8 +496,12 @@ module.exports = async (req, res) => {
             return res.status(404).send("Video stream link (.m3u8) not found in the source!");
         }
 
-        // --- LIST / SEARCH MODE ---
-        const { posts, mode: searchMode, source: searchSource } = await fetchPostsWithFallback(searchQuery, siteOrigin);
+        // --- LIST / SEARCH MODE (?q=...) ---
+        const { posts, mode: searchMode, source: searchSource } = await fetchPostsWithSession(
+            searchQuery,
+            siteOrigin,
+            localSession
+        );
 
         let speedoFoundCount = 0;
         let detailEmptyCount = 0;
@@ -441,8 +511,13 @@ module.exports = async (req, res) => {
             const movieHref = post.link || '';
             if (!title || !movieHref) return '';
 
-            const detailResult = await fetchDetailHtmlBothModes(movieHref, siteOrigin);
-            const embedUrl = extractEmbedUrl(detailResult.html);
+            const detailRes = await fetchWithSession(
+                movieHref,
+                siteOrigin,
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                localSession
+            );
+            const embedUrl = extractEmbedUrl(detailRes.text);
 
             if (!embedUrl) {
                 detailEmptyCount++;
@@ -450,7 +525,7 @@ module.exports = async (req, res) => {
             }
 
             speedoFoundCount++;
-            const imgUrl = extractPosterFromPost(post, detailResult.html);
+            const imgUrl = extractPosterFromPost(post, detailRes.text);
             return `#EXTINF:-1 tvg-logo="${imgUrl}" group-title="✨Mymovies",${title}\n${embedUrl}\n`;
         });
 
@@ -460,7 +535,7 @@ module.exports = async (req, res) => {
                 `#DEBUG siteOrigin=${siteOrigin}`,
                 `#DEBUG searchSource=${searchSource}`,
                 `#DEBUG searchMode=${searchMode}`,
-                `#DEBUG cookieSet=${Boolean(sessionStore.cookie)}`,
+                `#DEBUG cookieSet=${Boolean(localSession.cookie)}`,
                 `#DEBUG postsCount=${posts.length}`,
                 `#DEBUG speedoFoundCount=${speedoFoundCount}`,
                 `#DEBUG detailEmptyCount=${detailEmptyCount}`,
