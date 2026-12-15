@@ -1,5 +1,6 @@
 {
   "rewrites": [
+    { "source": "/api/proxyweb", "destination": "/api/proxyweb.js" },
     { "source": "/api/event", "destination": "/api/event.js" },
     { "source": "/api/wwe", "destination": "/api/wwe.js" },
     { "source": "/wwe", "destination": "/api/wwe.js" },
