@@ -14,13 +14,13 @@ export default async function handler(req, res) {
     const url5 = "https://sony-live-new2026.poonamchouhan076.workers.dev/";
     const url6 = "https://billowing-fancode-1fec.poonamchouhan076.workers.dev/";
     const url7 = "https://primcricl-mud-e2d1.poonamchouhan076.workers.dev/";
-    const url8 = "https://tapmad-feather-790e.prtstream.workers.dev/";
-    const url9 = "https://epg-events.prtstream.workers.dev/";
-    const url10 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/heads/main/live.m3u";
-    const url11 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/main/output/live_streams.m3u";
-    const url12 = "https://prtstream.vercel.app/api/webhigh";
-    const url13 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/heads/main/combined_events_clean.m3u";
-    const url14 = "";
+    const url8 = "https://raw.githubusercontent.com/PRTSTREAM/Tntevent/refs/heads/main/live_events.m3u";
+    const url9 = "https://tapmad-feather-790e.prtstream.workers.dev/";
+    const url10 = "https://epg-events.prtstream.workers.dev/";
+    const url11 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/heads/main/live.m3u";
+    const url12 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/main/output/live_streams.m3u";
+    const url13 = "https://prtstream.vercel.app/api/webhigh";
+    const url14 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/heads/main/combined_events_clean.m3u";
     const url15 = "";
     const url16 = "";
 
@@ -68,8 +68,8 @@ export default async function handler(req, res) {
       fetchWithTimeout(url6, 10000),
       fetchWithTimeout(url7, 10000),
       fetchWithTimeout(url8, 10000),
-      fetchWithTimeout(url9, 30000),
-      fetchWithTimeout(url10, 10000),
+      fetchWithTimeout(url9, 10000),
+      fetchWithTimeout(url10, 30000),
       fetchWithTimeout(url11, 10000),
       fetchWithTimeout(url12, 10000),
       fetchWithTimeout(url13, 10000),
