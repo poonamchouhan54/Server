@@ -21,7 +21,7 @@ export default async function handler(req, res) {
     const url12 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/main/output/live_streams.m3u";
     const url13 = "https://prtstream.vercel.app/api/webhigh";
     const url14 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/heads/main/combined_events_clean.m3u";
-    const url15 = "";
+    const url15 = "https://raw.githubusercontent.com/poonamchouhan54/Being-event/refs/heads/main/bein_live.m3u";
     const url16 = "";
 
     const fetchWithTimeout = async (url, ms = 10000) => {
