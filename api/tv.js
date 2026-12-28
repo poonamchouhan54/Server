@@ -9,7 +9,7 @@ export default async function handler(req, res) {
 
   try {
     const url1 = "https://mainplaylist.poonamchouhan076.workers.dev/";
-    const url3 = "";
+    const url3 = "https://eliteyashm3u.mehengipadegi.workers.dev/";
     const url4 = "https://upcominge-dawn-7c6bve.poonamchouhan076.workers.dev/";
     const url5 = "https://sony-live-new2026.poonamchouhan076.workers.dev/";
     const url6 = "https://primcricl-mud-e2d1.poonamchouhan076.workers.dev/";
