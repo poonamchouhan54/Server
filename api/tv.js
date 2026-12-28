@@ -8,31 +8,29 @@ export default async function handler(req, res) {
   }
 
   try {
-    const url1 = "https://mainplaylist.poonamchouhan076.workers.dev/";
-    const url3 = "https://eliteyashm3u.mehengipadegi.workers.dev/";
-    const url4 = "https://upcominge-dawn-7c6bve.poonamchouhan076.workers.dev/";
-    const url5 = "https://sony-live-new2026.poonamchouhan076.workers.dev/";
-    const url6 = "https://raw.githubusercontent.com/PRTSTREAM/Cricket-/refs/heads/main/cricket_live.m3u
-";
-    const url7 = "https://primcricl-mud-e2d1.poonamchouhan076.workers.dev/";
-    const url8 = "https://raw.githubusercontent.com/PRTSTREAM/Tntevent/refs/heads/main/live_events.m3u";
-    const url9 = "https://epg-events.prtstream.workers.dev/";
-    const url10 = "https://tapmad-feather-790e.prtstream.workers.dev/";
-    const url11 = "https://billowing-fancode-1fec.poonamchouhan076.workers.dev/";
-    const url12 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/heads/main/live.m3u";
-    const url13 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/main/output/live_streams.m3u";
-    const url14 = "https://prtstream.vercel.app/api/webhigh";
-    const url15 = "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/heads/main/combined_events_clean.m3u";
-    const url16 = "https://raw.githubusercontent.com/poonamchouhan54/Being-event/refs/heads/main/bein_live.m3u";
+    const urls = [
+      { url: "https://mainplaylist.poonamchouhan076.workers.dev/", timeout: 12000, isUrl3: false },
+      { url: "https://eliteyashm3u.mehengipadegi.workers.dev/", timeout: 12000, isUrl3: true },
+      { url: "https://upcominge-dawn-7c6bve.poonamchouhan076.workers.dev/", timeout: 8000, isUrl3: false },
+      { url: "https://sony-live-new2026.poonamchouhan076.workers.dev/", timeout: 8000, isUrl3: false },
+      { url: "https://raw.githubusercontent.com/PRTSTREAM/Cricket-/refs/heads/main/cricket_live.m3u", timeout: 8000, isUrl3: false },
+      { url: "https://primcricl-mud-e2d1.poonamchouhan076.workers.dev/", timeout: 8000, isUrl3: false },
+      { url: "https://raw.githubusercontent.com/PRTSTREAM/Tntevent/refs/heads/main/live_events.m3u", timeout: 8000, isUrl3: false },
+      { url: "https://epg-events.prtstream.workers.dev/", timeout: 8000, isUrl3: false },
+      { url: "https://tapmad-feather-790e.prtstream.workers.dev/", timeout: 12000, isUrl3: false },
+      { url: "https://billowing-fancode-1fec.poonamchouhan076.workers.dev/", timeout: 8000, isUrl3: false },
+      { url: "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/heads/main/live.m3u", timeout: 8000, isUrl3: false },
+      { url: "https://raw.githubusercontent.com/poonamchouhan54/Livesx/main/output/live_streams.m3u", timeout: 8000, isUrl3: false },
+      { url: "https://prtstream.vercel.app/api/webhigh?prtstream=1", timeout: 8000, isUrl3: false },
+      { url: "https://raw.githubusercontent.com/poonamchouhan54/Livesx/refs/main/combined_events_clean.m3u", timeout: 8000, isUrl3: false },
+      { url: "https://raw.githubusercontent.com/poonamchouhan54/Being-event/refs/heads/main/bein_live.m3u", timeout: 8000, isUrl3: false },
+    ];
 
-    const fetchWithTimeout = async (url, ms = 10000) => {
-      if (!url) return "";
-
+    const fetchWithTimeout = async ({ url, timeout, isUrl3 }) => {
       const controller = new AbortController();
-      const id = setTimeout(() => controller.abort(), ms);
+      const id = setTimeout(() => controller.abort(), timeout);
 
       try {
-        const isUrl3 = url === url3;
         const separator = url.includes("?") ? "&" : "?";
         const cacheBuster = isUrl3
           ? `${separator}nocache=${Date.now()}&r=${Math.random()}`
@@ -61,43 +59,30 @@ export default async function handler(req, res) {
       }
     };
 
-    const responses = await Promise.all([
-      fetchWithTimeout(url1, 15000),
-      fetchWithTimeout(url3, 15000),
-      fetchWithTimeout(url4, 10000),
-      fetchWithTimeout(url5, 10000),
-      fetchWithTimeout(url6, 10000),
-      fetchWithTimeout(url7, 10000),
-      fetchWithTimeout(url8, 10000),
-      fetchWithTimeout(url9, 10000),
-      fetchWithTimeout(url10, 30000),
-      fetchWithTimeout(url11, 10000),
-      fetchWithTimeout(url12, 10000),
-      fetchWithTimeout(url13, 10000),
-      fetchWithTimeout(url14, 10000),
-      fetchWithTimeout(url15, 10000),
-      fetchWithTimeout(url16, 10000),
-    ]);
+    const settled = await Promise.allSettled(urls.map(fetchWithTimeout));
+    const contents = settled.map((r) => (r.status === "fulfilled" ? r.value : ""));
 
-    if (!responses[0]) {
-      return res.status(502).send("Main playlist failed");
-    }
+    const parts = [];
+    let hasHeader = false;
 
-    let finalPlaylist = responses[0].trim();
+    for (const raw of contents) {
+      if (!raw) continue;
+      const normalized = raw.replace(/\r/g, "").trim();
+      if (!normalized) continue;
 
-    for (let i = 1; i < responses.length; i++) {
-      const rawData = responses[i];
-      if (rawData) {
-        const cleaned = rawData
-          .replace(/^#EXTM3U\s*/i, "")
-          .replace(/\r/g, "")
-          .trim();
-
-        if (cleaned) {
-          finalPlaylist += "\n" + cleaned;
-        }
+      if (!hasHeader && /^#EXTM3U/i.test(normalized)) {
+        hasHeader = true;
+        parts.push(normalized);
+      } else {
+        parts.push(normalized.replace(/^#EXTM3U\s*/i, "").trim());
       }
     }
+
+    if (parts.length === 0) {
+      return res.status(502).send("All upstream playlists failed");
+    }
+
+    const finalPlaylist = (hasHeader ? "" : "#EXTM3U\n") + parts.join("\n");
 
     res.setHeader("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8");
     res.setHeader(
