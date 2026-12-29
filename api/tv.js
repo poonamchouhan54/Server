@@ -15,7 +15,7 @@ export default async function handler(req, res) {
     const url6 = "https://raw.githubusercontent.com/PRTSTREAM/Cricket-/refs/heads/main/cricket_live.m3u";
     const url7 = "https://primcricl-mud-e2d1.poonamchouhan076.workers.dev/";
     const url8 = "https://raw.githubusercontent.com/PRTSTREAM/Tntevent/refs/heads/main/live_events.m3u";
-    const url9 = "https://epg-events.prtstream.workers.dev/";
+    const url9 = "https://raw.githubusercontent.com/poonamchouhan54/Star-epg/refs/heads/main/output/live_events.m3u";
     const url10 = "https://tapmad-feather-790e.prtstream.workers.dev/";
     const url11 = "https://billowing-fancode-1fec.poonamchouhan076.workers.dev/";
     const url12 = "https://raw.githubusercontent.com/srhady/sonyliv_X_prime/refs/heads/main/live.m3u";
